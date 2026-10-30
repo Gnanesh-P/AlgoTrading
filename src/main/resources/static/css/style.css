@@ -767,3 +767,17 @@ select option { background: var(--bg3); }
 @media (max-width: 1000px) {
   .card-body-grid { grid-template-columns: 1fr; gap: 0; }
 }
+
+/* ℹ️ P&L hint under breakout cards' config (V1 / V2 info) */
+.pnl-hint { margin: 4px 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg3); font-size: 12px; }
+.pnl-hint summary { cursor: pointer; padding: 8px 10px; color: var(--text); font-weight: 600; list-style: none; display: flex; align-items: center; gap: 6px; }
+.pnl-hint summary::-webkit-details-marker { display: none; }
+.pnl-hint-icon { font-size: 14px; }
+.pnl-hint-sub { color: var(--text2); font-weight: 500; }
+.pnl-hint-body { padding: 0 10px 10px; color: var(--text2); line-height: 1.5; }
+.pnl-hint-body p { margin: 6px 0 0; }
+.pnl-hint-rows { display: flex; flex-direction: column; gap: 3px; color: var(--text); }
+.pnl-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.pnl-dot-profit { background: #22c55e; }
+.pnl-dot-loss   { background: #ef4444; }
+.pnl-dot-trail  { background: #8b5cf6; }

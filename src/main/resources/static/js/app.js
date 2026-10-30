@@ -3,16 +3,25 @@ let wsClient     = null;
 let pricePoller  = null;
 let statusPoller = null;
 
+// Default form values for the breakout algos — the form shows these every time a card is opened.
+// premiumOptions = the Auto-mode Premium Selector dropdown; Bank Nifty / Sensex offer default ± 30.
+// pnlInfo picks the P&L hint shown under the card's config ('V1' or 'V2').
+const V1_DEFAULTS = { startTime: '09:20', lots: 10, target: 10400, stopLoss: 11800, trailing: 1500,
+                      maxReversals: 1, orderType: 'LIMIT', pnlInfo: 'V1' };
+
 const STRATEGIES = [
   { key: 'NIFTY_SCALP',        title: 'NIFTY Scalping',         subtitle: '1-Min Scalping · NIFTY',     icon: '⚡', index: 'NIFTY',     breakout: false, strikeModeToggle: true, scalping: true },
   { key: 'BANKNIFTY_SCALP',    title: 'Bank Nifty Scalping',     subtitle: '1-Min Scalping · BANKNIFTY', icon: '🏦', index: 'BANKNIFTY', breakout: false, strikeModeToggle: true, scalping: true },
-  { key: 'NIFTY_BREAKOUT',     title: 'NIFTY Breakout',          subtitle: '5-Min Breakout · NIFTY',     icon: '🚀', index: 'NIFTY',     breakout: true, strikeModeToggle: true },
-  { key: 'BANKNIFTY_BREAKOUT', title: 'Bank Nifty Breakout',     subtitle: '5-Min Breakout · BANKNIFTY', icon: '💥', index: 'BANKNIFTY', breakout: true, strikeModeToggle: true },
+  { key: 'NIFTY_BREAKOUT',     title: 'NIFTY Breakout',          subtitle: '5-Min Breakout · NIFTY',     icon: '🚀', index: 'NIFTY',     breakout: true, strikeModeToggle: true,
+    defaults: { ...V1_DEFAULTS, premiumOptions: [140, 170, 200], minPremium: 170 } },
+  { key: 'BANKNIFTY_BREAKOUT', title: 'Bank Nifty Breakout',     subtitle: '5-Min Breakout · BANKNIFTY', icon: '💥', index: 'BANKNIFTY', breakout: true, strikeModeToggle: true,
+    defaults: { ...V1_DEFAULTS, premiumOptions: [470, 500, 530], minPremium: 500 } },
   { key: 'SENSEX_SCALP',       title: 'Sensex Scalping',         subtitle: '1-Min Scalping · SENSEX',    icon: '🎯', index: 'SENSEX',     breakout: false, strikeModeToggle: true, scalping: true },
-  { key: 'SENSEX_BREAKOUT',    title: 'Sensex Breakout',         subtitle: '5-Min Breakout · SENSEX',    icon: '🌩️', index: 'SENSEX',     breakout: true, strikeModeToggle: true },
+  { key: 'SENSEX_BREAKOUT',    title: 'Sensex Breakout',         subtitle: '5-Min Breakout · SENSEX',    icon: '🌩️', index: 'SENSEX',     breakout: true, strikeModeToggle: true,
+    defaults: { ...V1_DEFAULTS, premiumOptions: [720, 750, 780], minPremium: 750 } },
   { key: 'NIFTY_BREAKOUT_V2',  title: 'NIFTY Breakout V2',       subtitle: 'Retest Breakout · NIFTY',    icon: '📐', index: 'NIFTY',     breakout: true, autoStrikeSelect: true, hasLiveBreakoutPoints: true,
-    // Form values every time the V2 card is opened.
-    defaults: { minPremium: 200, breakoutPoints: 1.5, maxChasePoints: 17, lots: 5, target: 5500, stopLoss: 5500, trailing: 750, maxReversals: 1, orderType: 'LIMIT' } },
+    defaults: { startTime: '09:20', premiumOptions: [140, 170, 200], minPremium: 170, breakoutPoints: 1.5, maxChasePoints: 17,
+                lots: 10, target: 11000, stopLoss: 11000, trailing: 1500, maxReversals: 1, orderType: 'LIMIT', pnlInfo: 'V2' } },
 ];
 
 // Groups the sidebar nav into sections, one per underlying index.
@@ -386,7 +395,7 @@ function buildDocsPanelHtml() {
 
       <div class="docs-callout">
         <div class="docs-callout-title">Auto strike selection (shared by Scalping-Auto and Breakout V2)</div>
-        Walks strikes ITM from ATM in strike-step increments on both sides (CE walking down, PE walking up, up to 20 steps), batch-fetches live premiums, and locks the <b>first</b> CE and PE whose premium exceeds the selected threshold (<code>₹200</code> / <code>₹170</code> / <code>₹140</code>, default ₹200). Current-week expiry only. Runs 1 second before the configured start time so both legs are already locked and subscribed by the time the first candle opens.
+        Walks strikes ITM from ATM in strike-step increments on both sides (CE walking down, PE walking up, up to 20 steps), batch-fetches live premiums, and locks the <b>first</b> CE and PE whose premium exceeds the selected threshold (NIFTY: <code>₹140</code> / <code>₹170</code> / <code>₹200</code>, default ₹170; Bank Nifty: <code>₹470</code> / <code>₹500</code> / <code>₹530</code>; Sensex: <code>₹720</code> / <code>₹750</code> / <code>₹780</code>). Current-week expiry only. Runs 1 second before the configured start time so both legs are already locked and subscribed by the time the first candle opens.
       </div>
     </div>
 
@@ -592,8 +601,14 @@ function populateStartTimes(key) {
 
   sel.innerHTML = html;
 
-  if (prevVal && !sel.querySelector(`option[value="${prevVal}"]`)?.disabled) {
+  // Keep the user's pick; otherwise the strategy's default start time (e.g. 09:20) while it's
+  // still ahead; otherwise the next available slot.
+  const defaultStart = strat.defaults && strat.defaults.startTime;
+  const isOpen = v => v && sel.querySelector(`option[value="${v}"]`) && !sel.querySelector(`option[value="${v}"]`).disabled;
+  if (isOpen(prevVal)) {
     sel.value = prevVal;
+  } else if (isOpen(defaultStart)) {
+    sel.value = defaultStart;
   } else {
     const firstValid = sel.querySelector('option:not([disabled])');
     if (firstValid) sel.value = firstValid.value;
@@ -870,9 +885,10 @@ async function saveConfig(key) {
   }
 
   // Non-admins don't see the Max Reversals field — use the strategy's default (V2: 1), else 10.
-  const maxReversals = isAdmin()
-    ? parseInt(document.getElementById('cfg-max-reversals-' + key).value)
-    : ((strat.defaults && strat.defaults.maxReversals != null) ? strat.defaults.maxReversals : 10);
+  const maxRevInput = parseInt(document.getElementById('cfg-max-reversals-' + key).value);
+  const maxReversals = !isNaN(maxRevInput)
+    ? maxRevInput
+    : ((strat.defaults && strat.defaults.maxReversals != null) ? strat.defaults.maxReversals : 1);
 
   const premiumSel = document.getElementById('cfg-min-premium-' + key);
   const minPremium = isAutoStrikeMode && premiumSel ? parseFloat(premiumSel.value) : 200;
@@ -1844,6 +1860,35 @@ function buildSidebarHtml() {
 }
 
 // ===== CARD TEMPLATE =====
+// Collapsible ℹ️ P&L hint under a card's config — 'V1' (NIFTY / Bank Nifty / Sensex breakout)
+// or 'V2' (NIFTY Breakout V2). Returns '' for cards without one.
+function buildPnlHintHtml(type) {
+  if (type === 'V1') {
+    return `
+      <details class="pnl-hint">
+        <summary><span class="pnl-hint-icon">ℹ️</span> V1 P&amp;L Info <span class="pnl-hint-sub">(NIFTY / NIFTY BANK / SENSEX)</span></summary>
+        <div class="pnl-hint-body">
+          <div class="pnl-hint-rows">
+            <div><span class="pnl-dot pnl-dot-profit"></span>Profit per lot <b>₹1,040</b></div>
+            <div><span class="pnl-dot pnl-dot-loss"></span>Loss per lot <b>₹1,180</b></div>
+            <div><span class="pnl-dot pnl-dot-trail"></span>Trailing step per lot <b>₹150</b></div>
+          </div>
+          <p>For V1, Target and Stop Loss are calculated based on the actual breakout entry price. Therefore, the Target and Stop Loss price levels may vary for each trade.</p>
+        </div>
+      </details>`;
+  }
+  if (type === 'V2') {
+    return `
+      <details class="pnl-hint">
+        <summary><span class="pnl-hint-icon">ℹ️</span> V2 P&amp;L Info <span class="pnl-hint-sub">(NIFTY)</span></summary>
+        <div class="pnl-hint-body">
+          <p>For V2, Target and Stop Loss are calculated based on the actual breakout entry price. Therefore, the Target and Stop Loss price levels may vary for each trade.</p>
+        </div>
+      </details>`;
+  }
+  return '';
+}
+
 function buildCardHtml(s) {
   const k = s.key;
   // Bank Nifty now trades monthly contracts (NSE moved it off weekly expiry) — the dropdown
@@ -1853,11 +1898,12 @@ function buildCardHtml(s) {
   const expiryOptNext    = s.index === 'BANKNIFTY' ? 'Next Month'    : 'Next Week';
 
   // Initial form values: per-strategy `defaults` (NIFTY Breakout V2) override the generic ones.
-  const d = Object.assign({ minPremium: 200, breakoutPoints: 5, maxChasePoints: 15, lots: 1, target: 2000,
-                            stopLoss: 0, trailing: 0, maxReversals: 10, orderType: 'LIMIT' }, s.defaults || {});
+  const d = Object.assign({ premiumOptions: [200, 170, 140], minPremium: 200, breakoutPoints: 5, maxChasePoints: 15,
+                            lots: 10, target: 2000, stopLoss: 0, trailing: 0, maxReversals: 1, orderType: 'LIMIT' },
+                          s.defaults || {});
   const slOn = d.stopLoss > 0;
 
-  const premiumOpts = [200, 170, 140].map(p =>
+  const premiumOpts = d.premiumOptions.map(p =>
     `<option value="${p}" ${p === d.minPremium ? 'selected' : ''}>₹${p}+</option>`).join('');
   const autoNoteBlock = `
         <div class="form-row">
@@ -2003,7 +2049,7 @@ function buildCardHtml(s) {
           <span id="qty-total-hint-user-${k}" class="user-only" style="font-size:11px;color:var(--text2);">Qty: <span id="qty-total-user-${k}">65</span></span>
         </div>
       </div>
-      <div class="form-row admin-only">
+      <div class="form-row">
         <div class="form-group">
           <label>Max Reversals</label>
           <input type="number" id="cfg-max-reversals-${k}" value="${d.maxReversals}" min="0"/>
@@ -2033,6 +2079,7 @@ function buildCardHtml(s) {
           <label style="text-transform:none;font-size:13px;">Square-off EOD</label>
         </div>
       </div>
+      ${buildPnlHintHtml(d.pnlInfo)}
       <button class="btn btn-primary btn-full" onclick="saveConfig('${k}')">💾 Save Configuration</button>
       <div id="config-msg-${k}" class="msg-box hidden"></div>
     </details>

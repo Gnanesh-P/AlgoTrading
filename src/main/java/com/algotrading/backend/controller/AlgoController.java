@@ -40,8 +40,20 @@ public class AlgoController {
     private final CandleAggregatorService candleAggregator;
     private final AlgoSchedulerService    schedulerService;
 
-    /** Auto strike mode premium thresholds offered in the UI dropdown. */
-    private static final Set<Double> ALLOWED_MIN_PREMIUMS = Set.of(200.0, 170.0, 140.0);
+    /**
+     * Auto strike mode premium thresholds offered in each index's UI dropdown (default ± 30 for
+     * Bank Nifty / Sensex), and the value used when the request carries none/an unknown one.
+     */
+    private static final Set<Double> NIFTY_MIN_PREMIUMS     = Set.of(140.0, 170.0, 200.0);
+    private static final Set<Double> BANKNIFTY_MIN_PREMIUMS = Set.of(470.0, 500.0, 530.0);
+    private static final Set<Double> SENSEX_MIN_PREMIUMS    = Set.of(720.0, 750.0, 780.0);
+
+    private static double resolveMinPremium(StrategyKey key, double requested) {
+        String name = key.name();
+        if (name.startsWith("BANKNIFTY")) return BANKNIFTY_MIN_PREMIUMS.contains(requested) ? requested : 500.0;
+        if (name.startsWith("SENSEX"))    return SENSEX_MIN_PREMIUMS.contains(requested) ? requested : 750.0;
+        return NIFTY_MIN_PREMIUMS.contains(requested) ? requested : 170.0;
+    }
 
     /** The 1-minute scalping strategies, shown/startable only when app.strategies.scalping-enabled=true. */
     private static final Set<StrategyKey> SCALPING_KEYS =
@@ -141,8 +153,7 @@ public class AlgoController {
                 .tradeMode(req.isPaperTrade() ? TradeMode.PAPER : TradeMode.LIVE)
                 .breakoutPoints(req.getBreakoutPoints() > 0 ? req.getBreakoutPoints() : 1.5)
                 .maxChasePoints(req.getMaxChasePoints() > 0 ? req.getMaxChasePoints() : 17.0)
-                .minPremium(ALLOWED_MIN_PREMIUMS.contains(req.getMinPremium())
-                        ? req.getMinPremium() : TradingConfig.DEFAULT_MIN_PREMIUM)
+                .minPremium(resolveMinPremium(strategyKey, req.getMinPremium()))
                 .orderType(req.getOrderType() != null && !req.getOrderType().isBlank()
                         ? OrderType.valueOf(req.getOrderType().toUpperCase())
                         : OrderType.LIMIT)

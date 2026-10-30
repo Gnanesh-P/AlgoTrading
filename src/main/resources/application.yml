@@ -37,8 +37,10 @@ app:
   user-session-file: ${USER_SESSION_FILE:./data/session/}
   strategies:
     # Show (and allow starting) the 1-min scalping algos: NIFTY / Bank Nifty / Sensex Scalping.
-    # false hides them in the UI and rejects /algo/start for them.
-    scalping-enabled: ${SCALPING_ENABLED:false}
+    # false (default) hides them in the UI and rejects /algo/start for them. Enable at launch with:
+    #   java -jar algo-trading-proxy-multiple-v8.jar --scalping.enabled=true
+    #   (or --app.strategies.scalping-enabled=true, or env SCALPING_ENABLED=true)
+    scalping-enabled: ${SCALPING_ENABLED:${scalping.enabled:false}}
   trading:
     market-open: "09:15"
     market-close: "15:30"

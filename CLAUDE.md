@@ -21,6 +21,8 @@ mvn clean package
 java -jar target/algo-trading-proxy-1.0.0.jar
 ```
 
+The 1-min scalping algos are hidden by default; enable them with `--scalping.enabled=true` on the `java -jar` line (or env `SCALPING_ENABLED=true`). The jar version is in `pom.xml` `<finalName>`.
+
 Run tests: `mvn test` (as of 2026-07, `src/test/java` has no test files — no test coverage yet).
 
 ## Directory Map
