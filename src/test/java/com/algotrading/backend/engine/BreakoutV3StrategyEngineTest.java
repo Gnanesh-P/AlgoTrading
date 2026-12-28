@@ -207,21 +207,86 @@ class BreakoutV3StrategyEngineTest {
         assertFalse(leg(0).isClosed());
     }
 
-    @Test
-    void recoverySquareOffNeedsBothLegsInRecovery() {
-        bothOpen();
-        now = LocalTime.of(12, 5);
+    private void squareOffAtTwo() {
+        cfg.setRecoverySquareOffTime(LocalTime.of(14, 0));
+        now = LocalTime.of(13, 59, 59);
         engine.onTimer();
         assertFalse(stopped());
-        now = LocalTime.of(11, 59);
-        tick(CE, 180);
-        engine.onTimer();
-        assertFalse(stopped());
-        now = LocalTime.NOON;
+        now = LocalTime.of(14, 0);
         engine.onTimer(); // no tick needed
         assertTrue(stopped());
+        assertTrue(engine.getSession().getTradeLegs().stream().allMatch(TradeEntry::isClosed));
+    }
+
+    @Test
+    void squareOffTimeClosesOpenLegNotInRecovery() {
+        tick(PE, 200, 205);
+        squareOffAtTwo();
+        assertEquals("RECOVERY_SQUARE_OFF", leg(0).getExitReason());
         assertEquals(PositionStatus.FORCE_CLOSED, leg(0).getPositionStatus());
-        assertEquals("RECOVERY_SQUARE_OFF", leg(1).getExitReason());
+    }
+
+    @Test
+    void squareOffTimeClosesOneRecoveryAndOneOpenLeg() {
+        bothOpen();
+        squareOffAtTwo();
+    }
+
+    @Test
+    void squareOffTimeClosesBothLegsInRecovery() {
+        bothOpen();
+        tick(CE, 180);
+        squareOffAtTwo();
+    }
+
+    @Test
+    void squareOffTimeClosesRemainingLegAndKeepsBookedLeg() {
+        bothOpen();
+        tick(CE, 220);
+        squareOffAtTwo();
+        assertEquals("TARGET", leg(1).getExitReason());
+    }
+
+    @Test
+    void squareOffTimeStopsBeforeAnyEntry() {
+        squareOffAtTwo();
+        tick(PE, 200);
+        assertEquals(0, legs());
+    }
+
+    @Test
+    void noEntryOnATickAtSquareOffTime() {
+        now = LocalTime.NOON; // tick arrives before the timer runs
+        tick(PE, 200);
+        assertEquals(0, legs());
+    }
+
+    @Test
+    void squareOffTimeIgnoredWhenUnticked() {
+        cfg.setRecoverySquareOffEnabled(false);
+        tick(PE, 200);
+        now = LocalTime.of(14, 0);
+        engine.onTimer();
+        assertFalse(leg(0).isClosed());
+    }
+
+    @Test
+    void liveActivationChangeAppliesToWaitingLeg() {
+        tick(PE, 200, 180);
+        engine.updateRecoveryActivation(3);
+        tick(PE, 202);
+        assertEquals(PositionStatus.RECOVERY_MODE, leg(0).getPositionStatus());
+        tick(PE, 203);
+        assertEquals(202, leg(0).getRecoveryExitLevel(), 0.001);
+    }
+
+    @Test
+    void liveActivationChangeDoesNotLoosenActiveTrailing() {
+        tick(PE, 200, 180, 204);
+        engine.updateRecoveryActivation(-5);
+        assertEquals(203, leg(0).getRecoveryExitLevel(), 0.001);
+        tick(PE, 203);
+        assertTrue(leg(0).isClosed());
     }
 
     @Test

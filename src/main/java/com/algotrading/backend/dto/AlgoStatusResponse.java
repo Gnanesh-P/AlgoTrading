@@ -69,6 +69,7 @@ public class AlgoStatusResponse {
     // NIFTY Breakout V3 only: CE and PE can be open together, so each is listed separately.
     private boolean recoveryEnabled;
     private String  recoverySummary;
+    private Double  recoveryActivationPoints;
     private List<OpenPosition> openPositions;
 
     @Data

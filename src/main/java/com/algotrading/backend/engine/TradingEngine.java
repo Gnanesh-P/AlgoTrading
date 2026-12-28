@@ -26,6 +26,10 @@ public interface TradingEngine {
     default void updateBreakoutPoints(double breakoutPoints) {
     }
 
+    /** Live-adjustable recovery activation (points from CTC). No-op except for NIFTY_BREAKOUT_V3. */
+    default void updateRecoveryActivation(double points) {
+    }
+
     /** Called every 2 seconds for time-based exits and retries that must not depend on ticks. */
     default void onTimer() {
     }

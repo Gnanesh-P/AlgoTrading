@@ -42,7 +42,7 @@ app:
     enabled: ${STRATEGIES_ENABLED:${strategies.enabled:NIFTY_BREAKOUT,NIFTY_BREAKOUT_V3}}
     # Show (and allow starting) the 1-min scalping algos: NIFTY / Bank Nifty / Sensex Scalping.
     # false (default) hides them in the UI and rejects /algo/start for them. Enable at launch with:
-    #   java -jar algo-trading-proxy-multiple-v8.jar --scalping.enabled=true
+    #   java -jar algo-trading-proxy-multiple-v9.jar --scalping.enabled=true
     #   (or --app.strategies.scalping-enabled=true, or env SCALPING_ENABLED=true)
     scalping-enabled: ${SCALPING_ENABLED:${scalping.enabled:false}}
   trading:

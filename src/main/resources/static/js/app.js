@@ -6,13 +6,13 @@ let statusPoller = null;
 // Default form values for the breakout algos — the form shows these every time a card is opened.
 // premiumOptions = the Auto-mode Premium Selector dropdown; Bank Nifty / Sensex offer default ± 30.
 // pnlInfo picks the P&L hint shown under the card's config ('V1' or 'V2').
-const V1_DEFAULTS = { startTime: '09:20', lots: 10, target: 10400, stopLoss: 11800, trailing: 1500,
+const V1_DEFAULTS = { startTime: '09:20', lots: 10, target: 11000, stopLoss: 11000, trailing: 1500,
                       maxReversals: 1, orderType: 'LIMIT', pnlInfo: 'V1' };
 
 // NIFTY breakout algos only: Target / SL / Trailing are defined per lot and rescaled whenever the lot count
 // changes; quickLots are the one-click lot buttons; maxLotsPerOrder is NSE's NIFTY per-order limit.
 const NIFTY_LOT_CONTROLS = { quickLots: [5, 10, 20], maxLotsPerOrder: 54 };
-const NIFTY_V1_PER_LOT   = { target: 1040, stopLoss: 1180, trailing: 150 };
+const NIFTY_V1_PER_LOT   = { target: 1100, stopLoss: 1100, trailing: 150 };
 const NIFTY_V2_PER_LOT   = { target: 1100, stopLoss: 1100, trailing: 150 };
 
 const STRATEGIES = [
@@ -498,7 +498,7 @@ function buildDocsPanelHtml() {
         <li class="docs-li"><b>Recovery trailing</b> — starts at CTC + activation points. The exit level stays 1 point behind the best premium since then and never moves back. Entry 200, activation +1: 201 → exit 200, 203 → exit 202, 205 → exit 204.</li>
         <li class="docs-li"><b>Reversal</b> — taken only while the first leg is in recovery, when the other leg is above its reference High (below its Low for SELL). A breakout before that is not traded until the first leg's SL is hit. Each side trades once per session, so at most one reversal happens.</li>
         <li class="docs-li"><b>Overall CTC</b> — once one leg is booked in profit and the other is in recovery, the remaining leg exits as soon as booked + open P&amp;L is above 0 (before brokerage and taxes).</li>
-        <li class="docs-li"><b>Recovery square-off</b> — if CE and PE are both in recovery at or after the set time, both are closed.</li>
+        <li class="docs-li"><b>Recovery square-off</b> — at the set time V3 closes every open position, whether or not it is in recovery, and stops for the day. If no trade was taken yet, it stops without entering. The start time must be before this time.</li>
         <li class="docs-li"><b>Exit orders</b> — a rejected or partly filled exit is retried every 5 seconds for the remaining quantity, with a Telegram alert.</li>
         <li class="docs-li"><b>End</b> — the algo stops when no position is open.</li>
       </ul>
@@ -979,6 +979,10 @@ async function saveConfig(key) {
       showMsg('config-msg-' + key, '❌ Enter the recovery square-off time.', 'error');
       return;
     }
+    if (recovery.recoveryEnabled && recovery.recoverySquareOffEnabled && startTimeSel.value >= recovery.recoverySquareOffTime) {
+      showMsg('config-msg-' + key, `❌ Start time must be before the square-off time (${recovery.recoverySquareOffTime}).`, 'error');
+      return;
+    }
   }
 
   const orderType = strat.breakout
@@ -1131,6 +1135,12 @@ async function resetPnl(key) {
   cardState[key].currentSession = null;
 }
 
+// CTC −5 … CTC +5 options, shared by the V3 config form and the live-adjustment row.
+function recoveryPointOptions(selected) {
+  return [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5].map(n =>
+    `<option value="${n}" ${n === selected ? 'selected' : ''}>${n === 0 ? 'CTC (entry price)' : 'CTC ' + (n > 0 ? '+' : '−') + ' ' + Math.abs(n)}</option>`).join('');
+}
+
 async function updateLiveParams(key) {
   const targetPrice    = parseFloat(document.getElementById('live-target-' + key).value);
   const stopLoss       = parseFloat(document.getElementById('live-sl-' + key).value) || 0;
@@ -1139,13 +1149,16 @@ async function updateLiveParams(key) {
   const breakoutPtsEl  = document.getElementById('live-breakout-pts-' + key);
   const breakoutPoints = breakoutPtsEl ? (parseFloat(breakoutPtsEl.value) || 0) : 0;
 
+  const recoveryEl = document.getElementById('live-recovery-points-' + key);
+  const recoveryActivationPoints = recoveryEl && !recoveryEl.disabled ? parseFloat(recoveryEl.value) : null;
+
   if (isNaN(targetPrice) || targetPrice <= 0) {
     showMsg('live-params-msg-' + key, '❌ Enter a valid target', 'error');
     return;
   }
 
   try {
-    await post('/algo/update-params?strategy=' + key, { targetPrice, stopLoss, stopLossEnabled: slEnabled, trailingProfit, breakoutPoints });
+    await post('/algo/update-params?strategy=' + key, { targetPrice, stopLoss, stopLossEnabled: slEnabled, trailingProfit, breakoutPoints, recoveryActivationPoints });
     showMsg('live-params-msg-' + key, '✅ Parameters updated', 'success');
     fetchAndRenderStatusAll();
   } catch (e) {
@@ -1447,6 +1460,12 @@ function renderSession(key, s) {
       if (liveSl  && !liveSl.value)  liveSl.value  = sl > 0 ? sl : '';
       if (liveTrl && !liveTrl.value) liveTrl.value  = s.trailingProfit || 0;
       if (liveBrk && !liveBrk.value) liveBrk.value  = s.breakoutPoints || '';
+      const liveRec = document.getElementById('live-recovery-points-' + key);
+      if (liveRec && !liveRec.dataset.init) {
+        liveRec.disabled = !s.recoveryEnabled;
+        if (s.recoveryActivationPoints != null) liveRec.value = String(s.recoveryActivationPoints);
+        liveRec.dataset.init = '1';
+      }
       if (liveSlChk && sl > 0 && !liveSlChk.dataset.init) {
         liveSlChk.checked = true;
         liveSlChk.dataset.init = '1';
@@ -1456,6 +1475,8 @@ function renderSession(key, s) {
       liveParamsSection.classList.add('hidden');
       const liveSlChk = document.getElementById('live-sl-enabled-' + key);
       if (liveSlChk) delete liveSlChk.dataset.init;
+      const liveRec = document.getElementById('live-recovery-points-' + key);
+      if (liveRec) delete liveRec.dataset.init;
       const liveTgt = document.getElementById('live-target-' + key);
       const liveSl  = document.getElementById('live-sl-' + key);
       const liveTrl = document.getElementById('live-trailing-' + key);
@@ -2008,8 +2029,8 @@ function buildPnlHintHtml(type) {
         <summary><span class="pnl-hint-icon">ℹ️</span> V1 P&amp;L Info <span class="pnl-hint-sub">(NIFTY / NIFTY BANK / SENSEX)</span></summary>
         <div class="pnl-hint-body">
           <div class="pnl-hint-rows">
-            <div><span class="pnl-dot pnl-dot-profit"></span>Profit per lot <b>₹1,040</b></div>
-            <div><span class="pnl-dot pnl-dot-loss"></span>Loss per lot <b>₹1,180</b></div>
+            <div><span class="pnl-dot pnl-dot-profit"></span>Profit per lot <b>₹1,100</b></div>
+            <div><span class="pnl-dot pnl-dot-loss"></span>Loss per lot <b>₹1,100</b></div>
             <div><span class="pnl-dot pnl-dot-trail"></span>Trailing step per lot <b>₹150</b></div>
           </div>
           <p>For V1, Target and Stop Loss are calculated based on the actual breakout entry price. Therefore, the Target and Stop Loss price levels may vary for each trade.</p>
@@ -2022,8 +2043,8 @@ function buildPnlHintHtml(type) {
         <summary><span class="pnl-hint-icon">ℹ️</span> V3 P&amp;L Info <span class="pnl-hint-sub">(NIFTY + Recovery)</span></summary>
         <div class="pnl-hint-body">
           <div class="pnl-hint-rows">
-            <div><span class="pnl-dot pnl-dot-profit"></span>Profit per lot <b>₹1,040</b></div>
-            <div><span class="pnl-dot pnl-dot-loss"></span>Loss per lot before recovery starts <b>₹1,180</b></div>
+            <div><span class="pnl-dot pnl-dot-profit"></span>Profit per lot <b>₹1,100</b></div>
+            <div><span class="pnl-dot pnl-dot-loss"></span>Loss per lot before recovery starts <b>₹1,100</b></div>
             <div><span class="pnl-dot pnl-dot-trail"></span>Trailing step per lot <b>₹150</b></div>
           </div>
           <p>Target, Stop Loss and Trailing apply to CE and PE separately. With recovery on, Stop Loss does not close the position, so the loss can go beyond the Stop Loss amount until the position recovers or is squared off. CE and PE can both be open, which needs margin for two positions.</p>
@@ -2148,13 +2169,12 @@ function buildCardHtml(s) {
         <div id="recovery-options-${k}">
           <div class="form-group">
             <label>Recovery Activation (points from CTC)</label>
-            <select id="cfg-recovery-points-${k}">${[-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5].map(n =>
-              `<option value="${n}" ${n === 1 ? 'selected' : ''}>${n === 0 ? 'CTC (entry price)' : 'CTC ' + (n > 0 ? '+' : '−') + ' ' + Math.abs(n)}</option>`).join('')}</select>
+            <select id="cfg-recovery-points-${k}">${recoveryPointOptions(1)}</select>
             <span style="font-size:11px;color:var(--text2);">After SL is hit, trailing starts at this level and exits 1 point below the highest premium reached.</span>
           </div>
           <label class="recovery-check"><input type="checkbox" id="cfg-overall-ctc-${k}" checked/> Overall CTC exit (booked + open P&amp;L above 0)</label>
           <div class="recovery-check">
-            <label class="recovery-check"><input type="checkbox" id="cfg-recovery-sqoff-${k}" onchange="toggleRecovery('${k}')" checked/> If CE &amp; PE are both in recovery, exit at</label>
+            <label class="recovery-check"><input type="checkbox" id="cfg-recovery-sqoff-${k}" onchange="toggleRecovery('${k}')" checked/> Close all positions and stop at</label>
             <input type="time" id="cfg-recovery-sqoff-time-${k}" value="12:00" min="09:15" max="15:14"/>
           </div>
         </div>
@@ -2290,6 +2310,11 @@ function buildCardHtml(s) {
         <div class="form-group">
           <label>Breakout Points</label>
           <input type="number" id="live-breakout-pts-${k}" min="0" step="0.5"/>
+        </div>` : ''}
+        ${s.hasRecovery ? `
+        <div class="form-group">
+          <label>Recovery Activation</label>
+          <select id="live-recovery-points-${k}">${recoveryPointOptions(1)}</select>
         </div>` : ''}
         <button class="btn btn-sm btn-primary" onclick="updateLiveParams('${k}')">Update</button>
       </div>

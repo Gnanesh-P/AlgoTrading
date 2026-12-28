@@ -44,7 +44,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *    the breakout condition is a level (premium above the reference), not a crossing.
  *  - Overall CTC: once one leg is booked in profit and the other is in recovery, exit the latter as
  *    soon as booked + open P&L is above zero.
- *  - Recovery square-off: both legs in recovery at/after the configured time → close both.
+ *  - Recovery square-off: at the configured time every open leg is closed, whatever its state, and
+ *    the session stops — also when no entry has happened yet.
  *
  * All thresholds are evaluated intrabar on every tick, same as V1. SELL direction is mirrored.
  */
@@ -134,6 +135,12 @@ public class BreakoutV3StrategyEngine extends BreakoutStrategyEngine {
         return pnl;
     }
 
+    private boolean recoverySquareOffDue() {
+        TradingConfig cfg = session.getConfig();
+        return cfg.isRecoverySquareOffEnabled() && cfg.getRecoverySquareOffTime() != null
+                && !nowIst().isBefore(cfg.getRecoverySquareOffTime());
+    }
+
     private String activationLabel() {
         return String.format("CTC %+.1f", session.getConfig().getRecoveryActivationPoints());
     }
@@ -146,7 +153,7 @@ public class BreakoutV3StrategyEngine extends BreakoutStrategyEngine {
             super.checkBreakoutOnTick(instrument, price);
             return;
         }
-        if (session.getPendingStopReason() != null || !nowIst().isBefore(EOD_CUTOFF)) return;
+        if (session.getPendingStopReason() != null || !nowIst().isBefore(EOD_CUTOFF) || recoverySquareOffDue()) return;
         if (session.getState() == StrategyState.WAITING_FOR_CANDLES) {
             super.checkBreakoutOnTick(instrument, price); // first entry: unchanged V1 path
         } else if (session.getState() == StrategyState.IN_POSITION) {
@@ -327,12 +334,18 @@ public class BreakoutV3StrategyEngine extends BreakoutStrategyEngine {
     }
 
     private void checkRecoverySquareOff() {
-        TradingConfig cfg = session.getConfig();
-        if (!cfg.isRecoverySquareOffEnabled() || cfg.getRecoverySquareOffTime() == null) return;
-        if (nowIst().isBefore(cfg.getRecoverySquareOffTime())) return;
-        List<TradeEntry> open = openLegs();
-        if (open.size() < 2 || !open.stream().allMatch(l -> l.getPositionStatus().isInRecovery())) return;
-        closeAll("RECOVERY_SQUARE_OFF", "Recovery square-off at " + cfg.getRecoverySquareOffTime() + " (CE and PE both in recovery)");
+        if (session.getPendingStopReason() != null || !recoverySquareOffDue()) return;
+        String reason = "Recovery square-off at " + session.getConfig().getRecoverySquareOffTime();
+        if (session.getState() == StrategyState.WAITING_FOR_CANDLES) {
+            if (strikeSelectionTask != null) {
+                strikeSelectionTask.cancel(false);
+                strikeSelectionTask = null;
+            }
+            super.internalStopSession(reason + " (no position taken)");
+            persistAndBroadcast();
+            return;
+        }
+        closeAll("RECOVERY_SQUARE_OFF", reason);
     }
 
     private void closeAll(String exitReason, String stopReason) {
@@ -537,7 +550,9 @@ public class BreakoutV3StrategyEngine extends BreakoutStrategyEngine {
     public void onTimer() {
         ensureSubscribed();
         synchronized (this) {
-            if (!recoveryOn() || session.getState() != StrategyState.IN_POSITION) return;
+            if (!recoveryOn()) return;
+            if (session.getState() == StrategyState.WAITING_FOR_CANDLES) checkRecoverySquareOff();
+            if (session.getState() != StrategyState.IN_POSITION) return;
             if (!nowIst().isBefore(MARKET_CLOSE)) return;
             if (session.getPendingStopReason() == null && session.getConfig().isSquareOffEod()
                     && !nowIst().isBefore(EOD_CUTOFF)) {
@@ -612,6 +627,18 @@ public class BreakoutV3StrategyEngine extends BreakoutStrategyEngine {
         broadcastUpdate();
     }
 
+    /**
+     * Applies to legs that have not started recovery trailing yet. A leg already trailing keeps its
+     * exit level, which must never loosen.
+     */
+    @Override
+    public synchronized void updateRecoveryActivation(double points) {
+        if (!recoveryOn()) throw new IllegalStateException("Recovery mode is not enabled for this session");
+        session.getConfig().setRecoveryActivationPoints(points);
+        log.info("[{}][BREAKOUT_V3] Recovery activation updated to {}", username(), activationLabel());
+        persistAndBroadcast();
+    }
+
     @Override
     protected void updateOpenPnL() {
         if (recoveryOn()) {
@@ -637,6 +664,7 @@ public class BreakoutV3StrategyEngine extends BreakoutStrategyEngine {
         resp.setCurrentLegUnrealizedPnL(open);
         resp.setTotalPnL(session.getTotalRealizedPnL() + open);
         resp.setRecoveryEnabled(true);
+        resp.setRecoveryActivationPoints(cfg.getRecoveryActivationPoints());
         resp.setRecoverySummary("Recovery: " + activationLabel()
                 + (cfg.isOverallCtcEnabled() ? " · Overall CTC" : "")
                 + (cfg.isRecoverySquareOffEnabled() ? " · Exit " + cfg.getRecoverySquareOffTime() : ""));

@@ -87,7 +87,7 @@ public class TradingConfig {
     private double  recoveryActivationPoints;
     // Exit the leg still in recovery once booked profit + its open P&L is above zero.
     private boolean overallCtcEnabled;
-    // When both CE and PE are in recovery at/after this IST time, close both.
+    // At this IST time close every open position, whatever its state, and stop the session.
     private boolean recoverySquareOffEnabled;
     private LocalTime recoverySquareOffTime;
 

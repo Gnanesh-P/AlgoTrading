@@ -108,7 +108,7 @@
     </dependencies>
 
     <build>
-        <finalName>algo-trading-proxy-multiple-v8</finalName>
+        <finalName>algo-trading-proxy-multiple-v9</finalName>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

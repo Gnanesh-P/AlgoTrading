@@ -78,23 +78,29 @@ public class AlgoController {
         return enabledStrategies.contains(key) || (scalpingEnabled && SCALPING_KEYS.contains(key));
     }
 
+    private static final String ACTIVATION_RANGE_ERROR = "Recovery activation must be between -5 and +5 points.";
+
+    private static boolean isValidActivation(double points) {
+        return points >= -5 && points <= 5; // false for NaN too
+    }
+
     /** Validates the V3 recovery settings; returns an error message, or null when they are usable. */
     private static String validateRecovery(AlgoStartRequest req) {
         if (req.getStopLoss() <= 0) {
             return "Recovery mode starts when the stop loss is hit — enable Stop Loss, or turn recovery off.";
         }
-        double points = req.getRecoveryActivationPoints();
-        if (Double.isNaN(points) || points < -5 || points > 5) {
-            return "Recovery activation must be between -5 and +5 points.";
-        }
+        if (!isValidActivation(req.getRecoveryActivationPoints())) return ACTIVATION_RANGE_ERROR;
         if (req.isRecoverySquareOffEnabled()) {
             try {
                 LocalTime t = LocalTime.parse(req.getRecoverySquareOffTime());
                 if (t.isBefore(MARKET_OPEN) || t.isAfter(BreakoutV3StrategyEngine.EOD_CUTOFF)) {
                     return "Recovery square-off time must be between 09:15 and 15:14.";
                 }
+                if (!LocalTime.parse(req.getEntryStartTime()).isBefore(t)) {
+                    return "Start time must be before the recovery square-off time (" + t + "), when V3 closes everything and stops.";
+                }
             } catch (RuntimeException e) {
-                return "Recovery square-off time must be in HH:mm format.";
+                return "Start time and recovery square-off time must be in HH:mm format.";
             }
         }
         return null;
@@ -316,6 +322,10 @@ public class AlgoController {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
 
+        if (req.getRecoveryActivationPoints() != null && !isValidActivation(req.getRecoveryActivationPoints())) {
+            return ResponseEntity.badRequest().body(ACTIVATION_RANGE_ERROR);
+        }
+
         StrategyKey finalStrategyKey = strategyKey;
         return engineRegistry.getEngine(username, strategyKey)
                 .map(engine -> {
@@ -324,6 +334,9 @@ public class AlgoController {
                                 req.isStopLossEnabled(), req.getTrailingProfit());
                         if (req.getBreakoutPoints() > 0) {
                             engine.updateBreakoutPoints(req.getBreakoutPoints());
+                        }
+                        if (req.getRecoveryActivationPoints() != null) {
+                            engine.updateRecoveryActivation(req.getRecoveryActivationPoints());
                         }
                         return ResponseEntity.ok("Parameters updated");
                     } catch (Exception e) {
