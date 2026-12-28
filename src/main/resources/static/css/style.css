@@ -781,3 +781,26 @@ select option { background: var(--bg3); }
 .pnl-dot-profit { background: #22c55e; }
 .pnl-dot-loss   { background: #ef4444; }
 .pnl-dot-trail  { background: #8b5cf6; }
+
+/* Quick lot buttons (NIFTY Breakout v1/v2) */
+.lot-quick { display: flex; gap: 6px; margin-top: 6px; }
+.lot-quick-btn {
+  flex: 1; padding: 6px 0; font-size: 12px; font-weight: 600; cursor: pointer;
+  background: var(--bg3); color: var(--text); border: 1px solid var(--border); border-radius: 6px;
+}
+.lot-quick-btn:hover { border-color: var(--accent); }
+.lot-quick-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* Recovery settings + independent open positions (NIFTY Breakout V3) */
+.recovery-box { margin: 4px 0 12px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg3); }
+.recovery-box > div { margin-top: 10px; display: flex; flex-direction: column; gap: 10px; }
+.recovery-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
+.recovery-check input[type="checkbox"] { width: auto; }
+.recovery-check input[type="time"] { width: auto; padding: 4px 8px; }
+.open-positions { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.open-pos { padding: 8px 10px; border: 1px solid var(--border); border-left-width: 3px; border-radius: 8px; background: var(--bg3); font-size: 13px; }
+.open-pos-ce { border-left-color: #58a6ff; }
+.open-pos-pe { border-left-color: #f85149; }
+.open-pos-row { display: flex; justify-content: space-between; gap: 8px; }
+.open-pos-sub { margin-top: 4px; font-size: 12px; color: var(--text2); }
+.open-pos-status { color: var(--text2); }

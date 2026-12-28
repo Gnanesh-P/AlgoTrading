@@ -66,6 +66,26 @@ public class AlgoStatusResponse {
     private double maxChasePoints;
     // Breakout/Breakout V2 only: "MARKET" | "LIMIT" — ignored (always "LIMIT") for other strategies.
     private String orderType;
+    // NIFTY Breakout V3 only: CE and PE can be open together, so each is listed separately.
+    private boolean recoveryEnabled;
+    private String  recoverySummary;
+    private List<OpenPosition> openPositions;
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class OpenPosition {
+        private int    legNumber;
+        private String position;            // CE | PE
+        private String symbol;
+        private String status;              // PositionStatus name
+        private double entryPrice;
+        private double currentPrice;
+        private double pnl;
+        private Double recoveryActivation;  // premium at which recovery trailing starts
+        private Double recoveryExitLevel;   // set once recovery trailing is active
+    }
 
     @Data
     @Builder

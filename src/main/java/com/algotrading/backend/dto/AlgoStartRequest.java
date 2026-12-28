@@ -29,4 +29,10 @@ public class AlgoStartRequest {
     private double  maxChasePoints;         // NIFTY Breakout V2 only: runaway abandon offset (default 15)
     private String  orderType;              // Breakout/Breakout V2 only: MARKET | LIMIT (default LIMIT)
     private double  minPremium;             // Auto strike mode only: 200 | 170 | 140 (default 200)
+    // NIFTY Breakout V3 only
+    private boolean recoveryEnabled;
+    private double  recoveryActivationPoints; // -5 … +5 points from entry
+    private boolean overallCtcEnabled;
+    private boolean recoverySquareOffEnabled;
+    private String  recoverySquareOffTime;    // "HH:mm" IST (default 12:00)
 }

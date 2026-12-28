@@ -36,6 +36,10 @@ app:
   kite-token-file: ${SECRET_TOKEN_FILE:./data/kite-access-token.txt}
   user-session-file: ${USER_SESSION_FILE:./data/session/}
   strategies:
+    # Algos shown in the UI and allowed to start; the rest are hidden and rejected by /algo/start.
+    # Keys: NIFTY_BREAKOUT, NIFTY_BREAKOUT_V2, NIFTY_BREAKOUT_V3, BANKNIFTY_BREAKOUT, SENSEX_BREAKOUT
+    # Override at launch with --strategies.enabled=NIFTY_BREAKOUT,NIFTY_BREAKOUT_V2 or env STRATEGIES_ENABLED.
+    enabled: ${STRATEGIES_ENABLED:${strategies.enabled:NIFTY_BREAKOUT,NIFTY_BREAKOUT_V3}}
     # Show (and allow starting) the 1-min scalping algos: NIFTY / Bank Nifty / Sensex Scalping.
     # false (default) hides them in the UI and rejects /algo/start for them. Enable at launch with:
     #   java -jar algo-trading-proxy-multiple-v8.jar --scalping.enabled=true

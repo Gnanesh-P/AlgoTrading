@@ -26,6 +26,10 @@ public interface TradingEngine {
     default void updateBreakoutPoints(double breakoutPoints) {
     }
 
+    /** Called every 2 seconds for time-based exits and retries that must not depend on ticks. */
+    default void onTimer() {
+    }
+
     void updateKiteAccessToken(String newToken);
     TradeSession getSession();
     AlgoStatusResponse buildStatusResponse();

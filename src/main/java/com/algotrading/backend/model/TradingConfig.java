@@ -81,6 +81,16 @@ public class TradingConfig {
     @Builder.Default
     private double minPremium = DEFAULT_MIN_PREMIUM;
 
+    // NIFTY Breakout V3 only: instead of booking the loss at SL, hold the leg and exit near cost.
+    // activationPoints is measured from the leg's own entry premium (CTC) and may be negative.
+    private boolean recoveryEnabled;
+    private double  recoveryActivationPoints;
+    // Exit the leg still in recovery once booked profit + its open P&L is above zero.
+    private boolean overallCtcEnabled;
+    // When both CE and PE are in recovery at/after this IST time, close both.
+    private boolean recoverySquareOffEnabled;
+    private LocalTime recoverySquareOffTime;
+
     /** minPremium, falling back to the default for sessions persisted before this field existed. */
     public double effectiveMinPremium() {
         return minPremium > 0 ? minPremium : DEFAULT_MIN_PREMIUM;

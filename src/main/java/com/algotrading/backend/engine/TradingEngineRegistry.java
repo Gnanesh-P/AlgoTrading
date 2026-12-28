@@ -161,6 +161,22 @@ public class TradingEngineRegistry {
                     sessionPersistence,
                     riskExitEvaluator);
         }
+        if (strategyKey == StrategyKey.NIFTY_BREAKOUT_V3) {
+            return new BreakoutV3StrategyEngine(
+                    telegramService,
+                    user,
+                    strategyKey,
+                    kiteConnect,
+                    globalCache,
+                    optionInstrumentService,
+                    kiteInstrumentService,
+                    kiteTickerService,
+                    premiumStrikeSelectionService,
+                    taskScheduler,
+                    messagingTemplate,
+                    sessionPersistence,
+                    riskExitEvaluator);
+        }
         if (strategyKey == StrategyKey.NIFTY_BREAKOUT || strategyKey == StrategyKey.BANKNIFTY_BREAKOUT
                 || strategyKey == StrategyKey.SENSEX_BREAKOUT) {
             return new BreakoutStrategyEngine(
@@ -218,6 +234,17 @@ public class TradingEngineRegistry {
                 engine.squareOffEod();
             } catch (Exception e) {
                 log.error("EOD square-off error for [{}]: {}", engine.getUsername(), e.getMessage());
+            }
+        });
+    }
+
+    @Scheduled(fixedDelay = 2000)
+    public void runEngineTimers() {
+        engines.values().forEach(engine -> {
+            try {
+                engine.onTimer();
+            } catch (Exception e) {
+                log.error("Timer error for [{}/{}]: {}", engine.getUsername(), engine.getStrategyKey(), e.getMessage(), e);
             }
         });
     }

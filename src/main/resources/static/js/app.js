@@ -9,11 +9,17 @@ let statusPoller = null;
 const V1_DEFAULTS = { startTime: '09:20', lots: 10, target: 10400, stopLoss: 11800, trailing: 1500,
                       maxReversals: 1, orderType: 'LIMIT', pnlInfo: 'V1' };
 
+// NIFTY breakout algos only: Target / SL / Trailing are defined per lot and rescaled whenever the lot count
+// changes; quickLots are the one-click lot buttons; maxLotsPerOrder is NSE's NIFTY per-order limit.
+const NIFTY_LOT_CONTROLS = { quickLots: [5, 10, 20], maxLotsPerOrder: 54 };
+const NIFTY_V1_PER_LOT   = { target: 1040, stopLoss: 1180, trailing: 150 };
+const NIFTY_V2_PER_LOT   = { target: 1100, stopLoss: 1100, trailing: 150 };
+
 const STRATEGIES = [
   { key: 'NIFTY_SCALP',        title: 'NIFTY Scalping',         subtitle: '1-Min Scalping · NIFTY',     icon: '⚡', index: 'NIFTY',     breakout: false, strikeModeToggle: true, scalping: true },
   { key: 'BANKNIFTY_SCALP',    title: 'Bank Nifty Scalping',     subtitle: '1-Min Scalping · BANKNIFTY', icon: '🏦', index: 'BANKNIFTY', breakout: false, strikeModeToggle: true, scalping: true },
-  { key: 'NIFTY_BREAKOUT',     title: 'NIFTY Breakout',          subtitle: '5-Min Breakout · NIFTY',     icon: '🚀', index: 'NIFTY',     breakout: true, strikeModeToggle: true,
-    defaults: { ...V1_DEFAULTS, premiumOptions: [140, 170, 200], minPremium: 170 } },
+  { key: 'NIFTY_BREAKOUT',     title: 'NIFTY Breakout V1',       subtitle: '5-Min Breakout · NIFTY',     icon: '🚀', index: 'NIFTY',     breakout: true, strikeModeToggle: true,
+    defaults: { ...V1_DEFAULTS, ...NIFTY_LOT_CONTROLS, perLot: NIFTY_V1_PER_LOT, premiumOptions: [140, 170, 200], minPremium: 170 } },
   { key: 'BANKNIFTY_BREAKOUT', title: 'Bank Nifty Breakout',     subtitle: '5-Min Breakout · BANKNIFTY', icon: '💥', index: 'BANKNIFTY', breakout: true, strikeModeToggle: true,
     defaults: { ...V1_DEFAULTS, premiumOptions: [470, 500, 530], minPremium: 500 } },
   { key: 'SENSEX_SCALP',       title: 'Sensex Scalping',         subtitle: '1-Min Scalping · SENSEX',    icon: '🎯', index: 'SENSEX',     breakout: false, strikeModeToggle: true, scalping: true },
@@ -21,7 +27,11 @@ const STRATEGIES = [
     defaults: { ...V1_DEFAULTS, premiumOptions: [720, 750, 780], minPremium: 750 } },
   { key: 'NIFTY_BREAKOUT_V2',  title: 'NIFTY Breakout V2',       subtitle: 'Retest Breakout · NIFTY',    icon: '📐', index: 'NIFTY',     breakout: true, autoStrikeSelect: true, hasLiveBreakoutPoints: true,
     defaults: { startTime: '09:20', premiumOptions: [140, 170, 200], minPremium: 170, breakoutPoints: 1.5, maxChasePoints: 17,
-                lots: 10, target: 11000, stopLoss: 11000, trailing: 1500, maxReversals: 1, orderType: 'LIMIT', pnlInfo: 'V2' } },
+                lots: 10, target: 11000, stopLoss: 11000, trailing: 1500, maxReversals: 1, orderType: 'LIMIT', pnlInfo: 'V2',
+                ...NIFTY_LOT_CONTROLS, perLot: NIFTY_V2_PER_LOT } },
+  // V1 plus recovery mode (hasRecovery adds the recovery settings and the open-positions panel).
+  { key: 'NIFTY_BREAKOUT_V3',  title: 'NIFTY Breakout V3',       subtitle: '5-Min Breakout + Recovery · NIFTY', icon: '🛡️', index: 'NIFTY', breakout: true, strikeModeToggle: true, hasRecovery: true,
+    defaults: { ...V1_DEFAULTS, ...NIFTY_LOT_CONTROLS, perLot: NIFTY_V1_PER_LOT, premiumOptions: [140, 170, 200], minPremium: 170, pnlInfo: 'V3' } },
 ];
 
 // Groups the sidebar nav into sections, one per underlying index.
@@ -73,17 +83,16 @@ window.onload = () => {
   updateClock();
 };
 
-// Removes the 1-min scalping cards unless the backend's app.strategies.scalping-enabled is true.
+// Keeps only the strategies the backend has enabled (app.strategies.enabled / scalping-enabled).
 // Must run before anything iterates STRATEGIES / VIEW_KEYS.
 async function applyStrategyToggles() {
-  let scalpingEnabled = false;
+  let enabled = ['NIFTY_BREAKOUT', 'NIFTY_BREAKOUT_V3']; // matches the backend default
   try {
     const cfg = await get('/algo/ui-config');
-    scalpingEnabled = !!(cfg && cfg.scalpingEnabled);
-  } catch (_) { /* default: hidden, matching the backend default */ }
-  if (scalpingEnabled) return;
+    if (cfg && Array.isArray(cfg.enabledStrategies) && cfg.enabledStrategies.length) enabled = cfg.enabledStrategies;
+  } catch (_) { /* keep the default */ }
   for (let i = STRATEGIES.length - 1; i >= 0; i--) {
-    if (STRATEGIES[i].scalping) STRATEGIES.splice(i, 1);
+    if (!enabled.includes(STRATEGIES[i].key)) STRATEGIES.splice(i, 1);
   }
   for (let i = VIEW_KEYS.length - 1; i >= 0; i--) {
     if (!STRATEGIES.some(s => s.key === VIEW_KEYS[i]) && !['OI_SIGNAL', 'DOCS'].includes(VIEW_KEYS[i])) {
@@ -123,10 +132,10 @@ async function init() {
     const lotQtyEl = document.getElementById('cfg-lot-qty-' + key);
     if (lotQtyEl) {
       // Strategy defaults (e.g. V2 = 5 lots) must not exceed the user's plan limit.
-      const maxLots = getMaxLotSize();
+      const maxLots = getMaxLotsFor(key);
       if ((parseInt(lotQtyEl.value) || 1) > maxLots) lotQtyEl.value = maxLots;
-      lotQtyEl.addEventListener('input', () => updateQtyDisplay(key));
-      updateQtyDisplay(key);
+      lotQtyEl.addEventListener('input', () => onLotsChanged(key));
+      onLotsChanged(key);
     }
     setStrategyButtonsLoading(key, true);
   });
@@ -359,7 +368,7 @@ function buildDocsPanelHtml() {
         <span class="card-icon">📄</span>
         <div>
           <div style="font-weight:700;font-size:15px;">Strategy Logic Documentation</div>
-          <div class="card-subtitle">Scalping · Breakout V1 · Breakout V2</div>
+          <div class="card-subtitle">Scalping · Breakout V1 · Breakout V2 · Breakout V3</div>
         </div>
       </div>
     </div>
@@ -370,6 +379,7 @@ function buildDocsPanelHtml() {
       <a href="#docs-scalping">Scalping</a>
       <a href="#docs-breakout-v1">Breakout V1</a>
       <a href="#docs-breakout-v2">Breakout V2</a>
+      <a href="#docs-breakout-v3">Breakout V3</a>
     </div>
 
     <div class="docs-section" id="docs-shared">
@@ -479,6 +489,21 @@ function buildDocsPanelHtml() {
       </div>
     </div>
 
+    <div class="docs-section" id="docs-breakout-v3">
+      <div class="docs-h2"><span class="docs-h2-icon">🛡️</span> Breakout V3 — V1 + Recovery</div>
+      <div class="docs-subtitle">engine/BreakoutV3StrategyEngine.java — same entries as V1; with recovery off it behaves exactly like V1</div>
+      <ul class="docs-list">
+        <li class="docs-li"><b>Separate positions</b> — Target, Stop Loss and Trailing are checked on each leg's own P&amp;L. Closing one leg never closes the other.</li>
+        <li class="docs-li"><b>Stop Loss → recovery</b> — at SL the leg is held. Its entry premium is the CTC. There is no further loss limit on that leg until one of the exits below or the 15:14 square-off.</li>
+        <li class="docs-li"><b>Recovery trailing</b> — starts at CTC + activation points. The exit level stays 1 point behind the best premium since then and never moves back. Entry 200, activation +1: 201 → exit 200, 203 → exit 202, 205 → exit 204.</li>
+        <li class="docs-li"><b>Reversal</b> — taken only while the first leg is in recovery, when the other leg is above its reference High (below its Low for SELL). A breakout before that is not traded until the first leg's SL is hit. Each side trades once per session, so at most one reversal happens.</li>
+        <li class="docs-li"><b>Overall CTC</b> — once one leg is booked in profit and the other is in recovery, the remaining leg exits as soon as booked + open P&amp;L is above 0 (before brokerage and taxes).</li>
+        <li class="docs-li"><b>Recovery square-off</b> — if CE and PE are both in recovery at or after the set time, both are closed.</li>
+        <li class="docs-li"><b>Exit orders</b> — a rejected or partly filled exit is retried every 5 seconds for the remaining quantity, with a Telegram alert.</li>
+        <li class="docs-li"><b>End</b> — the algo stops when no position is open.</li>
+      </ul>
+    </div>
+
     <div class="docs-section" id="docs-breakout-v2">
       <div class="docs-h2"><span class="docs-h2-icon">🎯</span> Breakout V2 <span class="docs-badge docs-badge-buy">BUY ONLY</span></div>
       <div class="docs-subtitle">engine/BreakoutV2StrategyEngine.java — breakout + retest entry, with an escalating runaway-abandon threshold</div>
@@ -532,6 +557,45 @@ function getMaxLotSize() {
   return parseInt(localStorage.getItem('maxLotSize') || '1');
 }
 
+// Lots allowed on this card: the account limit, further capped by the exchange per-order limit (NIFTY 54).
+function getMaxLotsFor(key) {
+  const strat = STRATEGIES.find(s => s.key === key);
+  const perOrder = strat && strat.defaults && strat.defaults.maxLotsPerOrder;
+  return perOrder ? Math.min(getMaxLotSize(), perOrder) : getMaxLotSize();
+}
+
+// Rescales Target / SL / Trailing to perLot × lots (NIFTY v1/v2 only).
+function applyPerLotRisk(key) {
+  const strat = STRATEGIES.find(s => s.key === key);
+  const perLot = strat && strat.defaults && strat.defaults.perLot;
+  if (!perLot) return;
+  const lots = parseInt(document.getElementById('cfg-lot-qty-' + key)?.value) || 1;
+  const set = (id, v) => { const el = document.getElementById(id + key); if (el) el.value = Math.round(v * lots); };
+  set('cfg-target-',   perLot.target);
+  set('cfg-sl-',       perLot.stopLoss);
+  set('cfg-trailing-', perLot.trailing);
+}
+
+function onLotsChanged(key) {
+  updateQtyDisplay(key);
+  applyPerLotRisk(key);
+  const lots = parseInt(document.getElementById('cfg-lot-qty-' + key)?.value) || 0;
+  document.querySelectorAll(`#lot-quick-${key} .lot-quick-btn`).forEach(b =>
+    b.classList.toggle('active', parseInt(b.dataset.lots) === lots));
+}
+
+function setLots(key, lots) {
+  const el = document.getElementById('cfg-lot-qty-' + key);
+  if (!el) return;
+  const max = getMaxLotsFor(key);
+  if (lots > max) {
+    showToast(`❌ ${lots} lots exceeds your limit of ${max} lot${max !== 1 ? 's' : ''}.`, 'error');
+    return;
+  }
+  el.value = lots;
+  onLotsChanged(key);
+}
+
 function applyRoleVisibility() {
   const admin = isAdmin();
   document.querySelectorAll('.admin-only').forEach(el => {
@@ -544,7 +608,7 @@ function applyRoleVisibility() {
   STRATEGIES.forEach(s => {
     const lotEl = document.getElementById('cfg-lot-qty-' + s.key);
     if (lotEl) {
-      const max = getMaxLotSize();
+      const max = getMaxLotsFor(s.key);
       lotEl.max = max;
       const hint = lotEl.closest('.form-group')?.querySelector('span');
       if (hint && !admin) {
@@ -878,9 +942,9 @@ async function saveConfig(key) {
   const slEnabled  = document.getElementById('sl-enabled-' + key).checked;
   const lots = parseInt(document.getElementById('cfg-lot-qty-' + key).value) || 1;
 
-  const maxLots = getMaxLotSize();
+  const maxLots = getMaxLotsFor(key);
   if (lots > maxLots) {
-    showToast(`❌ Lot quantity ${lots} exceeds your account limit of ${maxLots} lot${maxLots !== 1 ? 's' : ''}. Please reduce.`, 'error');
+    showToast(`❌ Lot quantity ${lots} exceeds your limit of ${maxLots} lot${maxLots !== 1 ? 's' : ''}. Please reduce.`, 'error');
     return;
   }
 
@@ -896,6 +960,26 @@ async function saveConfig(key) {
   const reversalEnabled = strat.breakout
     ? document.getElementById('cfg-reversal-enabled-' + key).checked
     : true;
+
+  let recovery = {};
+  if (strat.hasRecovery) {
+    const checked = id => document.getElementById(id + key).checked;
+    recovery = {
+      recoveryEnabled:          checked('cfg-recovery-enabled-'),
+      recoveryActivationPoints: parseFloat(document.getElementById('cfg-recovery-points-' + key).value),
+      overallCtcEnabled:        checked('cfg-overall-ctc-'),
+      recoverySquareOffEnabled: checked('cfg-recovery-sqoff-'),
+      recoverySquareOffTime:    document.getElementById('cfg-recovery-sqoff-time-' + key).value,
+    };
+    if (recovery.recoveryEnabled && !slEnabled) {
+      showMsg('config-msg-' + key, '❌ Recovery starts when the stop loss is hit — enable Stop Loss, or turn recovery off.', 'error');
+      return;
+    }
+    if (recovery.recoveryEnabled && recovery.recoverySquareOffEnabled && !recovery.recoverySquareOffTime) {
+      showMsg('config-msg-' + key, '❌ Enter the recovery square-off time.', 'error');
+      return;
+    }
+  }
 
   const orderType = strat.breakout
     ? document.getElementById('cfg-order-type-' + key).value
@@ -923,9 +1007,20 @@ async function saveConfig(key) {
     maxChasePoints,
     orderType,
     minPremium,
+    ...recovery,
   };
 
   showMsg('config-msg-' + key, '✅ Configuration ready. Click Start to begin.', 'success');
+}
+
+// Greys out the recovery sub-settings while recovery mode (or the timed exit) is off.
+function toggleRecovery(key) {
+  const on    = document.getElementById('cfg-recovery-enabled-' + key).checked;
+  const sqoff = document.getElementById('cfg-recovery-sqoff-' + key);
+  ['cfg-recovery-points-', 'cfg-overall-ctc-'].forEach(id => { document.getElementById(id + key).disabled = !on; });
+  sqoff.disabled = !on;
+  document.getElementById('cfg-recovery-sqoff-time-' + key).disabled = !on || !sqoff.checked;
+  document.getElementById('recovery-options-' + key).style.opacity = on ? '1' : '0.5';
 }
 
 async function startStrategy(key) {
@@ -1241,6 +1336,12 @@ function renderSession(key, s) {
     setText2('price-pe-' + key, fmt(s.currentOptionPrice));
   }
 
+  // Breakout V3 can hold CE and PE together, so take each side's price from its own position.
+  (s.openPositions || []).forEach(p => {
+    if (p.currentPrice > 0) setText2('price-' + p.position.toLowerCase() + '-' + key, fmt(p.currentPrice));
+  });
+  renderOpenPositions(key, s);
+
   renderCandle(s.firstCandle  || null, 'c1-' + key);
   renderCandle(s.secondCandle || null, 'c2-' + key);
   renderCandle(s.thirdCandle  || null, 'c3-' + key);
@@ -1372,6 +1473,38 @@ function renderSession(key, s) {
     renderUserSignalPanel(key, s);
     renderUserSessionCard(key, s);
   }
+}
+
+const POSITION_STATUS_LABELS = {
+  OPEN: 'Open', RECOVERY_MODE: 'Recovery – waiting', RECOVERY_TRAILING_ACTIVE: 'Recovery – trailing',
+  TARGET_HIT: 'Exiting (target)', RECOVERY_EXIT_TRIGGERED: 'Exiting (recovery)', FORCE_EXIT_PENDING: 'Exiting (square-off)',
+};
+
+// Breakout V3 only: one row per open leg with its own recovery levels. No-op on other cards.
+function renderOpenPositions(key, s) {
+  const box = document.getElementById('open-positions-' + key);
+  if (!box) return;
+  const chip = document.getElementById('cfg-chip-recovery-' + key);
+  if (chip) chip.textContent = s.recoveryEnabled ? '🛡️ ' + s.recoverySummary : '🛡️ Recovery off';
+
+  const rows = s.openPositions || [];
+  box.classList.toggle('hidden', !rows.length);
+  box.innerHTML = rows.map(p => {
+    const level = p.recoveryExitLevel != null ? 'Exit at ' + fmt(p.recoveryExitLevel)
+                : p.recoveryActivation != null ? 'Recovery starts at ' + fmt(p.recoveryActivation) : '';
+    return `
+      <div class="open-pos open-pos-${p.position.toLowerCase()}">
+        <div class="open-pos-row">
+          <b>${p.position}</b>
+          <span class="open-pos-status">${escapeHtml(POSITION_STATUS_LABELS[p.status] || p.status)}</span>
+          <b class="${p.pnl >= 0 ? 'scp-pos' : 'scp-neg'}">${p.pnl >= 0 ? '₹' : '-₹'}${fmt(Math.abs(p.pnl))}</b>
+        </div>
+        <div class="open-pos-row open-pos-sub">
+          <span>Entry ${fmt(p.entryPrice)} → ${fmt(p.currentPrice)}</span>
+          <span>${level}</span>
+        </div>
+      </div>`;
+  }).join('');
 }
 
 function renderUserSignalPanel(key, s) {
@@ -1791,13 +1924,19 @@ function selectView(key) {
   if (detail) detail.scrollTop = 0;
 }
 
+function sidebarTitle(s) {
+  if (!s.breakout) return 'Scalping';
+  const version = s.title.match(/V\d+$/);
+  return version ? 'Breakout ' + version[0] : 'Breakout';
+}
+
 function buildSidebarHtml() {
-  const groups = STRATEGY_GROUPS.map(g => {
+  const groups = STRATEGY_GROUPS.filter(g => STRATEGIES.some(s => s.index === g.key)).map(g => {
     const items = STRATEGIES.filter(s => s.index === g.key).map(s => `
         <div class="side-item" id="side-item-${s.key}" onclick="selectView('${s.key}')">
           <span class="side-item-icon">${s.icon}</span>
           <div class="side-item-main">
-            <div class="side-item-title">${s.breakout ? 'Breakout' : 'Scalping'}</div>
+            <div class="side-item-title">${sidebarTitle(s)}</div>
             <div class="side-item-sub">
               <span class="side-dot side-dot-idle" id="side-dot-${s.key}"></span>
               <span id="side-status-${s.key}">IDLE</span>
@@ -1877,11 +2016,30 @@ function buildPnlHintHtml(type) {
         </div>
       </details>`;
   }
+  if (type === 'V3') {
+    return `
+      <details class="pnl-hint">
+        <summary><span class="pnl-hint-icon">ℹ️</span> V3 P&amp;L Info <span class="pnl-hint-sub">(NIFTY + Recovery)</span></summary>
+        <div class="pnl-hint-body">
+          <div class="pnl-hint-rows">
+            <div><span class="pnl-dot pnl-dot-profit"></span>Profit per lot <b>₹1,040</b></div>
+            <div><span class="pnl-dot pnl-dot-loss"></span>Loss per lot before recovery starts <b>₹1,180</b></div>
+            <div><span class="pnl-dot pnl-dot-trail"></span>Trailing step per lot <b>₹150</b></div>
+          </div>
+          <p>Target, Stop Loss and Trailing apply to CE and PE separately. With recovery on, Stop Loss does not close the position, so the loss can go beyond the Stop Loss amount until the position recovers or is squared off. CE and PE can both be open, which needs margin for two positions.</p>
+        </div>
+      </details>`;
+  }
   if (type === 'V2') {
     return `
       <details class="pnl-hint">
         <summary><span class="pnl-hint-icon">ℹ️</span> V2 P&amp;L Info <span class="pnl-hint-sub">(NIFTY)</span></summary>
         <div class="pnl-hint-body">
+          <div class="pnl-hint-rows">
+            <div><span class="pnl-dot pnl-dot-profit"></span>Profit per lot <b>₹1,100</b></div>
+            <div><span class="pnl-dot pnl-dot-loss"></span>Loss per lot <b>₹1,100</b></div>
+            <div><span class="pnl-dot pnl-dot-trail"></span>Trailing step per lot <b>₹150</b></div>
+          </div>
           <p>For V2, Target and Stop Loss are calculated based on the actual breakout entry price. Therefore, the Target and Stop Loss price levels may vary for each trade.</p>
         </div>
       </details>`;
@@ -1983,6 +2141,25 @@ function buildCardHtml(s) {
           </div>
         </div>` : '';
 
+  // Recovery mode (Breakout V3 only) — see BreakoutV3StrategyEngine.
+  const recoveryBlock = s.hasRecovery ? `
+      <div class="recovery-box">
+        <label class="recovery-check"><input type="checkbox" id="cfg-recovery-enabled-${k}" onchange="toggleRecovery('${k}')" checked/> <b>Recovery mode</b></label>
+        <div id="recovery-options-${k}">
+          <div class="form-group">
+            <label>Recovery Activation (points from CTC)</label>
+            <select id="cfg-recovery-points-${k}">${[-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5].map(n =>
+              `<option value="${n}" ${n === 1 ? 'selected' : ''}>${n === 0 ? 'CTC (entry price)' : 'CTC ' + (n > 0 ? '+' : '−') + ' ' + Math.abs(n)}</option>`).join('')}</select>
+            <span style="font-size:11px;color:var(--text2);">After SL is hit, trailing starts at this level and exits 1 point below the highest premium reached.</span>
+          </div>
+          <label class="recovery-check"><input type="checkbox" id="cfg-overall-ctc-${k}" checked/> Overall CTC exit (booked + open P&amp;L above 0)</label>
+          <div class="recovery-check">
+            <label class="recovery-check"><input type="checkbox" id="cfg-recovery-sqoff-${k}" onchange="toggleRecovery('${k}')" checked/> If CE &amp; PE are both in recovery, exit at</label>
+            <input type="time" id="cfg-recovery-sqoff-time-${k}" value="12:00" min="09:15" max="15:14"/>
+          </div>
+        </div>
+      </div>` : '';
+
   // Order Type (Market/Limit) — Breakout + Breakout V2 only (see BreakoutStrategyEngine /
   // BreakoutV2StrategyEngine). Scalping always places LIMIT orders and has no such option.
   const orderTypeRow = s.breakout ? `
@@ -2047,6 +2224,8 @@ function buildCardHtml(s) {
           <input type="number" id="cfg-lot-qty-${k}" value="${d.lots}" min="1"/>
           <span id="qty-total-hint-${k}" class="admin-only" style="font-size:11px;color:var(--text2);">Qty: <span id="qty-total-${k}">65</span></span>
           <span id="qty-total-hint-user-${k}" class="user-only" style="font-size:11px;color:var(--text2);">Qty: <span id="qty-total-user-${k}">65</span></span>
+          ${d.quickLots ? `<div class="lot-quick" id="lot-quick-${k}">${d.quickLots.map(n =>
+            `<button type="button" class="lot-quick-btn" data-lots="${n}" onclick="setLots('${k}', ${n})">${n} lots</button>`).join('')}</div>` : ''}
         </div>
       </div>
       <div class="form-row">
@@ -2079,6 +2258,7 @@ function buildCardHtml(s) {
           <label style="text-transform:none;font-size:13px;">Square-off EOD</label>
         </div>
       </div>
+      ${recoveryBlock}
       ${buildPnlHintHtml(d.pnlInfo)}
       <button class="btn btn-primary btn-full" onclick="saveConfig('${k}')">💾 Save Configuration</button>
       <div id="config-msg-${k}" class="msg-box hidden"></div>
@@ -2129,6 +2309,7 @@ function buildCardHtml(s) {
       <span class="cfg-chip" id="cfg-chip-reversals-${k}">—</span>
       ${s.hasLiveBreakoutPoints ? `<span class="cfg-chip" id="cfg-chip-breakout-${k}">—</span>` : ''}
       ${s.breakout ? `<span class="cfg-chip" id="cfg-chip-order-type-${k}">—</span>` : ''}
+      ${s.hasRecovery ? `<span class="cfg-chip" id="cfg-chip-recovery-${k}">—</span>` : ''}
       <span class="cfg-chip" id="cfg-chip-ce-${k}">CE —</span>
       <span class="cfg-chip" id="cfg-chip-pe-${k}">PE —</span>
     </div>
@@ -2149,6 +2330,8 @@ function buildCardHtml(s) {
         <div class="price-value" id="price-pe-${k}">—</div>
       </div>
     </div>
+
+    ${s.hasRecovery ? `<div id="open-positions-${k}" class="open-positions hidden"></div>` : ''}
 
     <div class="status-section admin-only">
       <div class="status-row">

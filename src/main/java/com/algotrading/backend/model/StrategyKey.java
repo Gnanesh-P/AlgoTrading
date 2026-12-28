@@ -7,7 +7,8 @@ public enum StrategyKey {
     BANKNIFTY_BREAKOUT,
     SENSEX_SCALP,
     SENSEX_BREAKOUT,
-    NIFTY_BREAKOUT_V2;
+    NIFTY_BREAKOUT_V2,
+    NIFTY_BREAKOUT_V3;
 
     /** Friendly name shown at the top of every Telegram alert so concurrent algos are distinguishable. */
     public String displayName() {
@@ -19,6 +20,7 @@ public enum StrategyKey {
             case SENSEX_SCALP -> "Sensex Scalping";
             case SENSEX_BREAKOUT -> "Sensex Breakout";
             case NIFTY_BREAKOUT_V2 -> "NIFTY Breakout V2";
+            case NIFTY_BREAKOUT_V3 -> "NIFTY Breakout V3";
         };
     }
 }

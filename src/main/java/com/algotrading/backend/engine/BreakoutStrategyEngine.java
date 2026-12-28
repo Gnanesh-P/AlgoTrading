@@ -64,30 +64,30 @@ public class BreakoutStrategyEngine implements TradingEngine {
     private final PlatformUser platformUser;
     private final TelegramService telegramService;
 
-    private final KiteConnect kiteConnect;
+    protected final KiteConnect kiteConnect;
     private KiteTicker kiteTicker;
     private volatile boolean tickerConnected = false;
 
     @Getter
-    private volatile TradeSession session;
+    protected volatile TradeSession session;
 
     private final Map<String, Double> priceCache = new ConcurrentHashMap<>();
     private final Map<String, Candle> formingCandles = new ConcurrentHashMap<>();
-    private final Map<String, Integer> legCandleCount = new ConcurrentHashMap<>();
+    protected final Map<String, Integer> legCandleCount = new ConcurrentHashMap<>();
     private final Map<Long, String> tokenToSymbol = new ConcurrentHashMap<>();
     private final Set<Long> subscribedTokens = ConcurrentHashMap.newKeySet();
 
     private final MarketDataCache globalCache;
     private final OptionInstrumentService optionInstrumentService;
-    private final KiteInstrumentService kiteInstrumentService;
-    private final KiteTickerService kiteTickerService;
+    protected final KiteInstrumentService kiteInstrumentService;
+    protected final KiteTickerService kiteTickerService;
     private final PremiumStrikeSelectionService premiumStrikeSelectionService;
     private final TaskScheduler taskScheduler;
     private final SimpMessagingTemplate messagingTemplate;
-    private final SessionPersistenceService sessionPersistence;
+    protected final SessionPersistenceService sessionPersistence;
     private final RiskExitEvaluator riskExitEvaluator;
 
-    private volatile ScheduledFuture<?> strikeSelectionTask;
+    protected volatile ScheduledFuture<?> strikeSelectionTask;
 
     public BreakoutStrategyEngine(TelegramService telegramService,
                                    PlatformUser platformUser,
@@ -154,7 +154,7 @@ public class BreakoutStrategyEngine implements TradingEngine {
      * candle's High/Low) has been established. Entry/reversal fires the instant price crosses
      * the reference, instead of waiting for the current forming candle to close.
      */
-    private synchronized void checkBreakoutOnTick(String instrument, double price) {
+    protected synchronized void checkBreakoutOnTick(String instrument, double price) {
         if (session == null || session.getState() == StrategyState.STOPPED
                 || session.getState() == StrategyState.IDLE) return;
 
@@ -534,7 +534,7 @@ public class BreakoutStrategyEngine implements TradingEngine {
         session.setLastClosedCandle(candle);
     }
 
-    private void persistAndBroadcast() {
+    protected void persistAndBroadcast() {
         sessionPersistence.saveForUser(EngineKeys.of(username, strategyKey), session);
         broadcastUpdate();
     }
@@ -711,7 +711,7 @@ public class BreakoutStrategyEngine implements TradingEngine {
         return fallback;
     }
 
-    private double roundToTick(double price) {
+    protected double roundToTick(double price) {
         return Math.round(price / 0.05) * 0.05;
     }
 
@@ -736,7 +736,7 @@ public class BreakoutStrategyEngine implements TradingEngine {
                 : (currentPrice - entryPrice) * qty;
     }
 
-    private void enterBreakout(OptionType leg, String reason) {
+    protected void enterBreakout(OptionType leg, String reason) {
         TradingConfig cfg = session.getConfig();
         String instrument = leg == OptionType.CE ? session.getLockedCeInstrument() : session.getLockedPeInstrument();
         int strikePrice = leg == OptionType.CE ? session.getLockedCeStrike() : session.getLockedPeStrike();
@@ -827,7 +827,7 @@ public class BreakoutStrategyEngine implements TradingEngine {
         }
     }
 
-    private void updateOpenPnL() {
+    protected void updateOpenPnL() {
         TradeEntry openLeg = session.getCurrentOpenLeg();
         if (openLeg == null) {
             session.setOpenPnL(0);
@@ -861,7 +861,7 @@ public class BreakoutStrategyEngine implements TradingEngine {
         persistAndBroadcast();
     }
 
-    private void checkExitConditions() {
+    protected void checkExitConditions() {
         if (session.getState() != StrategyState.IN_POSITION) return;
         RiskExitEvaluator.ExitDecision decision = riskExitEvaluator.evaluate(session, session.getOpenPnL());
         if (decision == RiskExitEvaluator.ExitDecision.NONE) return;
@@ -878,7 +878,7 @@ public class BreakoutStrategyEngine implements TradingEngine {
         internalStopSession(reason + " hit: " + totalPnl);
     }
 
-    private void internalStopSession(String reason) {
+    protected void internalStopSession(String reason) {
         session.setState(StrategyState.STOPPED);
         session.setEndTime(LocalDateTime.now(ZoneId.of("Asia/Kolkata")));
         session.setStopReason(reason);
@@ -916,7 +916,7 @@ public class BreakoutStrategyEngine implements TradingEngine {
      * NIFTY/BANKNIFTY/SENSEX, a bare "Position Entered" message was ambiguous about which algo
      * sent it.
      */
-    private void sendTelegram(String msg) {
+    protected void sendTelegram(String msg) {
         telegramService.sendStrategyMessage("📊 <b>" + strategyKey.displayName() + "</b>\n" + msg);
     }
 
@@ -1034,7 +1034,7 @@ public class BreakoutStrategyEngine implements TradingEngine {
         return "STOPPED";
     }
 
-    private void broadcastUpdate() {
+    protected void broadcastUpdate() {
         if (session == null) return;
         try {
             messagingTemplate.convertAndSend("/topic/trade-updates/" + username, buildStatusResponse());

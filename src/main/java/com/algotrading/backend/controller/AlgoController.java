@@ -3,6 +3,7 @@ package com.algotrading.backend.controller;
 import com.algotrading.backend.dto.AlgoStartRequest;
 import com.algotrading.backend.dto.AlgoStatusResponse;
 import com.algotrading.backend.dto.AlgoUpdateParamsRequest;
+import com.algotrading.backend.engine.BreakoutV3StrategyEngine;
 import com.algotrading.backend.engine.TradingEngine;
 import com.algotrading.backend.engine.TradingEngineRegistry;
 import com.algotrading.backend.model.*;
@@ -55,17 +56,55 @@ public class AlgoController {
         return NIFTY_MIN_PREMIUMS.contains(requested) ? requested : 170.0;
     }
 
-    /** The 1-minute scalping strategies, shown/startable only when app.strategies.scalping-enabled=true. */
+    /** The 1-minute scalping strategies, also shown/startable when app.strategies.scalping-enabled=true. */
     private static final Set<StrategyKey> SCALPING_KEYS =
             Set.of(StrategyKey.NIFTY_SCALP, StrategyKey.BANKNIFTY_SCALP, StrategyKey.SENSEX_SCALP);
+
+    /** NSE per-order lot limit for NIFTY options (raised from 27 to 54), applied to the NIFTY Breakout algos. */
+    private static final int NIFTY_MAX_LOTS_PER_ORDER = 54;
+    private static final Set<StrategyKey> NIFTY_PER_ORDER_KEYS =
+            Set.of(StrategyKey.NIFTY_BREAKOUT, StrategyKey.NIFTY_BREAKOUT_V2, StrategyKey.NIFTY_BREAKOUT_V3);
+
+    private static final LocalTime MARKET_OPEN = LocalTime.of(9, 15);
 
     @Value("${app.strategies.scalping-enabled:false}")
     private boolean scalpingEnabled;
 
-    /** UI feature flags read by app.js on load (e.g. whether to show the 1-min scalping cards). */
+    /** Strategies shown in the UI and startable; everything else is hidden and rejected. */
+    @Value("${app.strategies.enabled:NIFTY_BREAKOUT,NIFTY_BREAKOUT_V3}")
+    private Set<StrategyKey> enabledStrategies;
+
+    private boolean isStrategyEnabled(StrategyKey key) {
+        return enabledStrategies.contains(key) || (scalpingEnabled && SCALPING_KEYS.contains(key));
+    }
+
+    /** Validates the V3 recovery settings; returns an error message, or null when they are usable. */
+    private static String validateRecovery(AlgoStartRequest req) {
+        if (req.getStopLoss() <= 0) {
+            return "Recovery mode starts when the stop loss is hit — enable Stop Loss, or turn recovery off.";
+        }
+        double points = req.getRecoveryActivationPoints();
+        if (Double.isNaN(points) || points < -5 || points > 5) {
+            return "Recovery activation must be between -5 and +5 points.";
+        }
+        if (req.isRecoverySquareOffEnabled()) {
+            try {
+                LocalTime t = LocalTime.parse(req.getRecoverySquareOffTime());
+                if (t.isBefore(MARKET_OPEN) || t.isAfter(BreakoutV3StrategyEngine.EOD_CUTOFF)) {
+                    return "Recovery square-off time must be between 09:15 and 15:14.";
+                }
+            } catch (RuntimeException e) {
+                return "Recovery square-off time must be in HH:mm format.";
+            }
+        }
+        return null;
+    }
+
+    /** UI feature flags read by app.js on load: which strategy cards to show. */
     @GetMapping("/algo/ui-config")
     public Map<String, Object> uiConfig() {
-        return Map.of("scalpingEnabled", scalpingEnabled);
+        return Map.of("enabledStrategies", java.util.Arrays.stream(StrategyKey.values())
+                .filter(this::isStrategyEnabled).map(Enum::name).toList());
     }
 
     private StrategyKey resolveStrategyKey(String raw) {
@@ -91,14 +130,24 @@ public class AlgoController {
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
-        if (!scalpingEnabled && SCALPING_KEYS.contains(strategyKey)) {
+        if (!isStrategyEnabled(strategyKey)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                    .body(strategyKey.displayName() + " is disabled (app.strategies.scalping-enabled=false).");
+                    .body(strategyKey.displayName() + " is disabled on this server.");
+        }
+        boolean recoveryEnabled = strategyKey == StrategyKey.NIFTY_BREAKOUT_V3 && req.isRecoveryEnabled();
+        if (recoveryEnabled) {
+            String error = validateRecovery(req);
+            if (error != null) return ResponseEntity.badRequest().body(error);
         }
 
         TradeDirection direction = (req.getTradeDirection() != null && !req.getTradeDirection().isBlank())
                 ? TradeDirection.valueOf(req.getTradeDirection().toUpperCase())
                 : TradeDirection.BUY;
+
+        if (NIFTY_PER_ORDER_KEYS.contains(strategyKey) && req.getLotQuantity() > NIFTY_MAX_LOTS_PER_ORDER) {
+            return ResponseEntity.badRequest()
+                    .body("NIFTY allows max " + NIFTY_MAX_LOTS_PER_ORDER + " lots per order. Please reduce lot quantity.");
+        }
 
         var platformUserOpt = userRegistry.findByUsername(startedBy);
         if (platformUserOpt.isPresent()) {
@@ -157,6 +206,12 @@ public class AlgoController {
                 .orderType(req.getOrderType() != null && !req.getOrderType().isBlank()
                         ? OrderType.valueOf(req.getOrderType().toUpperCase())
                         : OrderType.LIMIT)
+                .recoveryEnabled(recoveryEnabled)
+                .recoveryActivationPoints(req.getRecoveryActivationPoints())
+                .overallCtcEnabled(recoveryEnabled && req.isOverallCtcEnabled())
+                .recoverySquareOffEnabled(recoveryEnabled && req.isRecoverySquareOffEnabled())
+                .recoverySquareOffTime(recoveryEnabled && req.isRecoverySquareOffEnabled()
+                        ? LocalTime.parse(req.getRecoverySquareOffTime()) : null)
                 .build();
 
         log.info("[{}][{}] Config: {} lot(s) = {} qty, mode={}, direction={}", startedBy, strategyKey, lots,

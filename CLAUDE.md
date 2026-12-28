@@ -21,9 +21,11 @@ mvn clean package
 java -jar target/algo-trading-proxy-1.0.0.jar
 ```
 
+Only `NIFTY_BREAKOUT` (V1) and `NIFTY_BREAKOUT_V3` are enabled by default; change with `--strategies.enabled=KEY1,KEY2` (or env `STRATEGIES_ENABLED`). V3 (`engine/BreakoutV3StrategyEngine.java`) extends the V1 engine with recovery mode, so V1 changes also reach V3.
+
 The 1-min scalping algos are hidden by default; enable them with `--scalping.enabled=true` on the `java -jar` line (or env `SCALPING_ENABLED=true`). The jar version is in `pom.xml` `<finalName>`.
 
-Run tests: `mvn test` (as of 2026-07, `src/test/java` has no test files — no test coverage yet).
+Run tests: `mvn test` (only the V3 engine is covered: `BreakoutV3StrategyEngineTest`).
 
 ## Directory Map
 

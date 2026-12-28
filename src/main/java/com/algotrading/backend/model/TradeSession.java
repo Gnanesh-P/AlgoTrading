@@ -74,6 +74,13 @@ public class TradeSession {
     // chase further on the next attempt to recover the lost ground. Unused by other strategies.
     private double chasePointsGrowth;
 
+    // NIFTY Breakout V3 only: set when a reversal entry order failed, so the same failing order is
+    // not re-sent on every tick while the first leg is still being managed.
+    private boolean reversalBlocked;
+    // NIFTY Breakout V3 only: a full stop (manual / square-off) was requested. No new entries, and
+    // the session stops with this reason once every leg is confirmed closed.
+    private String pendingStopReason;
+
     // Trailing profit state
     private boolean trailingActive;          // true once targetProfit is first breached
     private double  trailingHighWatermark;   // running max PnL since trailing activated
